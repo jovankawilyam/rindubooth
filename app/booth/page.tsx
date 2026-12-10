@@ -67,13 +67,34 @@ function BoothContent() {
 
   const attachPeer = useCallback((instance: Peer, host: boolean, targetCode: string, displayName: string) => {
     peer.current = instance;
-    instance.on("error", (err) => { if (err.type !== "peer-unavailable") setError("Koneksi gagal. Coba buat room baru."); });
+    let connected = false;
+    const fail = (message: string) => {
+      if (connected) return;
+      setPartnerConnected(false);
+      setError(message);
+      setPhase("lobby");
+      instance.destroy();
+    };
+    instance.on("error", (err) => {
+      if (err.type === "peer-unavailable") fail("Kode room tidak ditemukan atau room sudah ditutup.");
+      else if (err.type !== "disconnected") fail("Koneksi gagal. Coba lagi.");
+    });
     instance.on("call", (call) => { call.answer(localStream.current ?? undefined); call.on("stream", (stream) => { if (remoteVideo.current) { remoteVideo.current.srcObject = stream; remoteVideo.current.play().catch(() => undefined); } setPartnerConnected(true); }); });
-    instance.on("connection", (incoming) => { connection.current = incoming; incoming.on("open", () => { setPartnerConnected(true); setPhase("room"); incoming.send({ type: "hello", name: displayName }); }); incoming.on("close", () => { setPartnerConnected(false); setPartnerName("Pasangan terputus"); }); incoming.on("data", (data) => handleMessageRef.current(data as { type: string; [key: string]: unknown })); });
-    if (!host) {
-      const incoming = instance.connect(`rindubooth-${targetCode}`); connection.current = incoming;
-      incoming.on("open", () => { setPartnerConnected(true); incoming.send({ type: "hello", name: displayName }); const call = instance.call(`rindubooth-${targetCode}`, localStream.current!); call.on("stream", (stream) => { if (remoteVideo.current) { remoteVideo.current.srcObject = stream; remoteVideo.current.play().catch(() => undefined); } }); });
-    }
+    instance.on("connection", (incoming) => {
+      connection.current = incoming;
+      incoming.on("open", () => { connected = true; setPartnerConnected(true); setPhase("room"); incoming.send({ type: "hello", name: displayName }); });
+      incoming.on("close", () => { connected = false; setPartnerConnected(false); setPartnerName("Pasangan terputus"); });
+      incoming.on("data", (data) => handleMessageRef.current(data as { type: string; [key: string]: unknown }));
+    });
+    instance.on("open", () => {
+      if (host) return;
+      const incoming = instance.connect(`rindubooth-${targetCode}`, { reliable: true });
+      connection.current = incoming;
+      incoming.on("open", () => { connected = true; setPartnerConnected(true); setPhase("room"); incoming.send({ type: "hello", name: displayName }); const call = instance.call(`rindubooth-${targetCode}`, localStream.current!); call.on("stream", (stream) => { if (remoteVideo.current) { remoteVideo.current.srcObject = stream; remoteVideo.current.play().catch(() => undefined); } }); });
+      incoming.on("error", () => fail("Kode room tidak ditemukan atau room sudah ditutup."));
+      incoming.on("close", () => { if (!connected) fail("Kode room tidak ditemukan atau room sudah ditutup."); });
+      window.setTimeout(() => { if (!connected) fail("Kode room tidak ditemukan atau room sudah ditutup."); }, 10000);
+    });
   }, []);
 
   const handleMessage = useCallback((data: { type: string; [key: string]: unknown }) => {
