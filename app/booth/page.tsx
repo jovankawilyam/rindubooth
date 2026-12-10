@@ -29,6 +29,26 @@ const SLOTS: [number, number, number, number][] = [
 ];
 const MAX_PHOTOS = 6;
 const TEMPLATE_SRC = "/strip-template.png";
+const PEER_OPTIONS = {
+  config: {
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:global.stun.twilio.com:3478" },
+    ],
+  },
+};
+
+function mediaErrorMessage(err: unknown) {
+  const name = err instanceof Error ? err.name : "";
+  if (name === "NotAllowedError" || name === "SecurityError")
+    return "Izin kamera ditolak. Ketuk ikon kamera di bilah alamat browser, izinkan, lalu coba lagi.";
+  if (name === "NotFoundError" || name === "OverconstrainedError")
+    return "Kamera tidak ditemukan di perangkat ini.";
+  if (name === "NotReadableError")
+    return "Kamera sedang dipakai aplikasi lain. Tutup aplikasi itu lalu coba lagi.";
+  return "Kamera tidak bisa diakses. Buka lewat HTTPS (atau localhost), izinkan kamera, lalu coba lagi.";
+}
 
 function makeCode() {
   return String(Math.floor(100000 + Math.random() * 900000));
@@ -63,6 +83,7 @@ function BoothContent() {
   const [isHost, setIsHost] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [cameraError, setCameraError] = useState("");
   const [chosenSticker, setChosenSticker] = useState<string | null>(null);
   const [stickerItems, setStickerItems] = useState<{ char: string; x: number; y: number }[]>([]);
 
@@ -100,23 +121,66 @@ function BoothContent() {
   useEffect(() => () => stop(), [stop]);
 
   const setupMedia = useCallback(async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      const insecure = typeof window !== "undefined" && !window.isSecureContext;
+      throw new Error(insecure ? "InsecureContext" : "NoMediaDevices");
+    }
     if (localStream.current) return localStream.current;
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
-      audio: false,
-    });
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
+        audio: false,
+      });
+    } catch (err) {
+      if (err instanceof Error && (err.name === "OverconstrainedError" || err.name === "NotFoundError")) {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      } else {
+        throw err;
+      }
+    }
     localStream.current = stream;
     return stream;
   }, []);
 
+  const attachVideo = useCallback((element: HTMLVideoElement | null) => {
+    localVideo.current = element;
+    if (!element || !localStream.current) return;
+    if (element.srcObject !== localStream.current) element.srcObject = localStream.current;
+    element.play().catch(() => undefined);
+  }, []);
+
   useEffect(() => {
     if (phase !== "room") return;
+    const check = window.setTimeout(() => {
+      const video = localVideo.current;
+      if (!video || !video.videoWidth) {
+        setCameraError("Kamera belum menampilkan gambar. Pastikan izin kamera aktif, lalu tekan Coba lagi.");
+      }
+    }, 3500);
     const video = localVideo.current;
-    const stream = localStream.current;
-    if (!video || !stream) return;
-    if (video.srcObject !== stream) video.srcObject = stream;
-    video.play().catch(() => undefined);
+    if (video && localStream.current) {
+      if (video.srcObject !== localStream.current) video.srcObject = localStream.current;
+      video.play().catch(() => undefined);
+    }
+    return () => window.clearTimeout(check);
   }, [phase, isHost]);
+
+  const retryCamera = useCallback(async () => {
+    setCameraError("");
+    try {
+      localStream.current?.getTracks().forEach((track) => track.stop());
+      localStream.current = null;
+      await setupMedia();
+      const video = localVideo.current;
+      if (video && localStream.current) {
+        video.srcObject = localStream.current;
+        await video.play().catch(() => undefined);
+      }
+    } catch (err) {
+      setCameraError(mediaErrorMessage(err));
+    }
+  }, [setupMedia]);
 
   const handleMessage = useCallback((data: { type: string; [key: string]: unknown }) => {
     if (data.type === "hello") setPartnerName(String(data.name || "Pasangan"));
@@ -195,6 +259,7 @@ function BoothContent() {
     }
     setError("");
     setNotice("");
+    setCameraError("");
     try {
       await setupMedia();
       if (host) {
@@ -202,18 +267,24 @@ function BoothContent() {
         const nextCode = makeCode();
         setRoomCode(nextCode);
         setPhase("waiting");
-        const instance = new Peer(`rindubooth-${nextCode}`);
+        const instance = new Peer(`rindubooth-${nextCode}`, PEER_OPTIONS);
         attachPeer(instance, true, nextCode, name.trim());
       } else {
         setIsHost(false);
         const nextCode = code.trim();
         setRoomCode(nextCode);
         setPhase("room");
-        const instance = new Peer();
+        const instance = new Peer(PEER_OPTIONS);
         attachPeer(instance, false, nextCode, name.trim());
       }
-    } catch {
-      setError("Kamera tidak bisa diakses. Izinkan kamera di browser lalu coba lagi.");
+    } catch (err) {
+      if (err instanceof Error && err.message === "InsecureContext") {
+        setError("Kamera butuh koneksi aman (HTTPS). Jika sedang tes dari server lokal di HP, buka https://rindubooth.vercel.app dari HP tersebut.");
+      } else if (err instanceof Error && err.message === "NoMediaDevices") {
+        setError("Browser ini tidak mendukung kamera. Coba pakai Chrome atau Safari terbaru.");
+      } else {
+        setError(mediaErrorMessage(err));
+      }
     }
   };
 
@@ -499,13 +570,27 @@ function BoothContent() {
       <div className="mx-auto grid max-w-7xl gap-5 p-4 lg:grid-cols-[1.15fr_.85fr] lg:p-8">
         <section className="rounded-[2rem] bg-[#2f2635] p-4 shadow-xl">
           <div className="relative aspect-[4/3] overflow-hidden rounded-3xl bg-[#5d4c61]">
-            <video ref={localVideo} muted playsInline className="size-full object-cover" style={{ filter: currentFilter.css, transform: "scaleX(-1)" }} />
+            <video ref={attachVideo} muted playsInline className="size-full object-cover" style={{ filter: currentFilter.css, transform: "scaleX(-1)" }} />
             <span className="absolute left-3 top-3 rounded-full bg-black/35 px-3 py-1 text-xs font-semibold text-white">
               Kamera kamu · {myRoleLabel}
             </span>
             {countdown !== null && (
               <div className="absolute inset-0 grid place-items-center bg-black/30">
                 <span className="text-7xl font-bold text-white drop-shadow">{countdown}</span>
+              </div>
+            )}
+            {cameraError && (
+              <div className="absolute inset-0 grid place-items-center bg-[#2f2635]/92 p-6 text-center">
+                <div>
+                  <div className="mx-auto mb-3 grid size-16 place-items-center rounded-full bg-white/10 text-3xl text-[#f2a2ae]">!</div>
+                  <p className="mx-auto max-w-sm text-sm leading-6 text-white/85">{cameraError}</p>
+                  <button
+                    onClick={retryCamera}
+                    className="mt-4 rounded-full bg-[#f2a2ae] px-6 py-2.5 text-sm font-bold text-[#51384c]"
+                  >
+                    Coba lagi
+                  </button>
+                </div>
               </div>
             )}
           </div>
