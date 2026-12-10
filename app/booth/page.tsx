@@ -56,7 +56,7 @@ function BoothContent() {
   const [notice, setNotice] = useState("");
   const [copied, setCopied] = useState(false);
   const [filter, setFilter] = useState<FilterKey>("none");
-  const [message, setMessage] = useState("selalu dekat, walau berjauhan");
+  const [message, setMessage] = useState("");
   const [photos, setPhotos] = useState<string[]>([]);
   const [partnerConnected, setPartnerConnected] = useState(false);
   const [partnerName, setPartnerName] = useState("Pasangan");
@@ -170,6 +170,7 @@ function BoothContent() {
         setPhase("room");
         incoming.send({ type: "hello", name: displayName });
       });
+      incoming.on("data", (data) => handleMessageRef.current(data as { type: string; [key: string]: unknown }));
       incoming.on("error", () => fail("Kode room tidak ditemukan atau room sudah ditutup."));
       incoming.on("close", () => {
         if (!connected) fail("Kode room tidak ditemukan atau room sudah ditutup.");
@@ -314,10 +315,26 @@ function BoothContent() {
       }
       if (cancelled) return;
       if (message.trim()) {
-        ctx.fillStyle = "#765581";
+        const text = message.trim();
         ctx.font = "34px Arial, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText(message.trim(), target.width / 2, target.height - 58);
+        ctx.textBaseline = "middle";
+        const boxW = Math.min(target.width - 80, ctx.measureText(text).width + 52);
+        const boxH = 58;
+        const x = (target.width - boxW) / 2;
+        const y = target.height - boxH - 20;
+        const r = 20;
+        ctx.fillStyle = "rgba(255,250,248,0.92)";
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + boxW, y, x + boxW, y + boxH, r);
+        ctx.arcTo(x + boxW, y + boxH, x, y + boxH, r);
+        ctx.arcTo(x, y + boxH, x, y, r);
+        ctx.arcTo(x, y, x + boxW, y, r);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#765581";
+        ctx.fillText(text, target.width / 2, y + boxH / 2 + 1);
       }
       stickerItems.forEach((sticker) => {
         ctx.font = "72px Arial, sans-serif";
@@ -455,36 +472,8 @@ function BoothContent() {
     );
 
   const myRoleLabel = isHost ? "Pemilik room" : "Tamu";
-
-  const renderPanel = (role: "host" | "guest") => {
-    const mine = (role === "host") === isHost;
-    const label = role === "host" ? "Pemilik room" : "Tamu";
-    const big = role === "host";
-    return (
-      <div className={`relative overflow-hidden rounded-3xl bg-[#5d4c61] ${big ? "aspect-[4/3]" : "aspect-video"}`}>
-        {mine ? (
-          <video ref={localVideo} muted playsInline className="size-full object-cover" style={{ filter: currentFilter.css, transform: "scaleX(-1)" }} />
-        ) : (
-          <div className="grid size-full place-items-center text-center text-white/70">
-            <div>
-              <div className="mx-auto mb-2 grid size-12 place-items-center rounded-full bg-white/10 text-2xl">♡</div>
-              <p className="text-sm">{partnerConnected ? partnerName : "Menunggu pasangan..."}</p>
-              <p className="mt-1 text-xs text-white/45">Kamera hanya tampil di perangkatnya sendiri</p>
-            </div>
-          </div>
-        )}
-        <span className="absolute left-3 top-3 rounded-full bg-black/35 px-3 py-1 text-xs font-semibold text-white">
-          {label}
-          {mine ? " · kamu" : ""}
-        </span>
-        {mine && countdown !== null && (
-          <div className="absolute inset-0 grid place-items-center bg-black/30">
-            <span className="text-7xl font-bold text-white drop-shadow">{countdown}</span>
-          </div>
-        )}
-      </div>
-    );
-  };
+  const ownerName = isHost ? name.trim() || "Kamu" : partnerName;
+  const guestName = isHost ? (partnerConnected ? partnerName : "Menunggu...") : name.trim() || "Kamu";
 
   return (
     <main className="min-h-screen bg-[#f8f3f2] text-[#4b394d]">
@@ -509,9 +498,28 @@ function BoothContent() {
 
       <div className="mx-auto grid max-w-7xl gap-5 p-4 lg:grid-cols-[1.15fr_.85fr] lg:p-8">
         <section className="rounded-[2rem] bg-[#2f2635] p-4 shadow-xl">
-          <div className="grid gap-3">
-            {renderPanel("host")}
-            {renderPanel("guest")}
+          <div className="relative aspect-[4/3] overflow-hidden rounded-3xl bg-[#5d4c61]">
+            <video ref={localVideo} muted playsInline className="size-full object-cover" style={{ filter: currentFilter.css, transform: "scaleX(-1)" }} />
+            <span className="absolute left-3 top-3 rounded-full bg-black/35 px-3 py-1 text-xs font-semibold text-white">
+              Kamera kamu · {myRoleLabel}
+            </span>
+            {countdown !== null && (
+              <div className="absolute inset-0 grid place-items-center bg-black/30">
+                <span className="text-7xl font-bold text-white drop-shadow">{countdown}</span>
+              </div>
+            )}
+          </div>
+          <div className="mt-3 rounded-2xl border border-white/10 bg-white/5 p-4">
+            <div className="grid gap-2 text-sm">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-white/50">Pemilik room</span>
+                <span className="truncate text-white/90">{ownerName}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-white/50">Tamu</span>
+                <span className="truncate text-white/90">{guestName}</span>
+              </div>
+            </div>
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 px-1">
             <div>
