@@ -1,9 +1,9 @@
 import Link from "next/link";
 
 const features = [
-  ["♡", "Berdua dalam satu frame", "Lihat pasanganmu live, meski sedang terpisah kota."],
+  ["♡", "Foto bergantian", "Kamu dan pasangan bergiliran jepret dari kamera masing-masing."],
   ["✦", "Filter penuh rasa", "Bikin setiap jepretan terasa seperti kenangan favorit."],
-  ["▣", "Strip foto klasik", "Rangkai 2, 3, atau 4 momen menjadi satu cerita."],
+  ["▣", "Strip foto klasik", "Enam momen dirangkai otomatis jadi satu strip yang bisa diunduh."],
 ];
 
 export default function Home() {
@@ -18,7 +18,7 @@ export default function Home() {
         <div>
           <div className="mb-6 inline-flex items-center gap-2 rounded-full bg-[#fcebed] px-4 py-2 text-xs font-semibold uppercase tracking-[.18em] text-[#a45c70]"><span>✦</span> dibuat untuk yang sedang rindu</div>
           <h1 className="max-w-xl text-5xl font-semibold leading-[1.02] tracking-[-.06em] text-[#4b394d] sm:text-7xl">Jauh di jarak,<br /><em className="font-serif font-normal text-[#d8798d]">dekat di momen.</em></h1>
-          <p className="mt-7 max-w-lg text-lg leading-8 text-[#756b7b]">Photobooth online untuk pasangan LDR. Hadir di satu frame, tertawa bersama, lalu simpan kenangannya.</p>
+          <p className="mt-7 max-w-lg text-lg leading-8 text-[#756b7b]">Photobooth online untuk pasangan LDR. Buat room, bagikan kode, lalu bergantian berfoto. Hasilnya jadi satu strip yang bisa langsung diunduh.</p>
           <div className="mt-9 flex flex-wrap items-center gap-4"><Link href="/booth" className="rounded-full bg-[#765581] px-7 py-4 text-sm font-bold text-white shadow-[0_12px_30px_-12px_#765581] transition hover:-translate-y-1">Mulai foto bersama <span className="ml-2">→</span></Link><a href="#cara-kerja" className="text-sm font-semibold text-[#765581]">Lihat cara kerja ↓</a></div>
           <div className="mt-12 flex items-center gap-3 text-sm text-[#8c7d8c]"><div className="flex -space-x-2"><span className="grid size-8 place-items-center rounded-full border-2 border-white bg-[#f1c2bd]">☺</span><span className="grid size-8 place-items-center rounded-full border-2 border-white bg-[#d7c2e3]">♡</span><span className="grid size-8 place-items-center rounded-full border-2 border-white bg-[#f5d98b]">✦</span></div><span>Privat · tanpa daftar · gratis</span></div>
         </div>
@@ -30,7 +30,7 @@ export default function Home() {
       </section>
 
       <section id="fitur" className="border-y border-[#f0e2df] bg-[#fffdfb] px-6 py-20 lg:px-8"><div className="mx-auto max-w-6xl"><p className="text-center text-xs font-bold uppercase tracking-[.25em] text-[#c17d8b]">dirancang untuk kalian</p><h2 className="mx-auto mt-4 max-w-xl text-center text-4xl font-semibold tracking-[-.04em] text-[#4b394d]">Karena momen kecil juga layak dirayakan.</h2><div className="mt-14 grid gap-5 md:grid-cols-3">{features.map(([icon,title,text])=><div key={title} className="rounded-3xl border border-[#f0e2df] bg-[#fffaf8] p-7"><span className="grid size-12 place-items-center rounded-2xl bg-[#f9e1e3] text-2xl text-[#b8667b]">{icon}</span><h3 className="mt-6 text-xl font-semibold text-[#564257]">{title}</h3><p className="mt-3 leading-7 text-[#867887]">{text}</p></div>)}</div></div></section>
-      <section id="cara-kerja" className="mx-auto max-w-6xl px-6 py-20 lg:px-8"><div className="grid gap-12 lg:grid-cols-[.8fr_1.2fr] lg:items-center"><div><p className="text-xs font-bold uppercase tracking-[.25em] text-[#c17d8b]">semudah itu</p><h2 className="mt-4 text-4xl font-semibold tracking-[-.04em] text-[#4b394d]">Tiga langkah menuju satu kenangan.</h2></div><div className="grid gap-4 sm:grid-cols-3">{[["01","Buat room","Pilih nama dan buat room privat."],["02","Ajak pasangan","Kirim kode atau link undangan."],["03","Abadikan","Foto bersama, download strip-nya."]].map(([n,t,d])=><div key={n} className="rounded-3xl bg-[#f8eeeb] p-6"><span className="text-sm font-bold text-[#d18391]">{n}</span><h3 className="mt-8 font-semibold text-[#564257]">{t}</h3><p className="mt-2 text-sm leading-6 text-[#867887]">{d}</p></div>)}</div></div></section>
+      <section id="cara-kerja" className="mx-auto max-w-6xl px-6 py-20 lg:px-8"><div className="grid gap-12 lg:grid-cols-[.8fr_1.2fr] lg:items-center"><div><p className="text-xs font-bold uppercase tracking-[.25em] text-[#c17d8b]">semudah itu</p><h2 className="mt-4 text-4xl font-semibold tracking-[-.04em] text-[#4b394d]">Tiga langkah menuju satu kenangan.</h2></div><div className="grid gap-4 sm:grid-cols-3">{[["01","Buat room","Tulis namamu lalu tekan Buat room. Kamu jadi pemilik room."],["02","Ajak pasangan","Kirim kode 6 angka atau link undangan. Dia tinggal menekan Gabung."],["03","Foto & unduh","Bergantian jepret 6 kali, atur strip, lalu unduh hasilnya."]].map(([n,t,d])=><div key={n} className="rounded-3xl bg-[#f8eeeb] p-6"><span className="text-sm font-bold text-[#d18391]">{n}</span><h3 className="mt-8 font-semibold text-[#564257]">{t}</h3><p className="mt-2 text-sm leading-6 text-[#867887]">{d}</p></div>)}</div></div></section>
       <footer className="border-t border-[#f0e2df] px-6 py-8 text-center text-sm text-[#958895]">Dibuat dengan rasa rindu · RinduBooth</footer>
     </main>
   );

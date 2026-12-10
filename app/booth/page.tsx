@@ -7,16 +7,42 @@ import { Peer } from "peerjs";
 
 type Phase = "lobby" | "waiting" | "room";
 type FilterKey = "none" | "dreamy" | "warm" | "cool" | "vintage" | "bw" | "purple" | "glow";
+
 const filters: { key: FilterKey; label: string; css: string }[] = [
-  { key: "none", label: "Original", css: "none" }, { key: "dreamy", label: "Dreamy", css: "brightness(1.08) saturate(.8) blur(.2px)" }, { key: "warm", label: "Warm", css: "sepia(.25) saturate(1.3)" }, { key: "cool", label: "Cool", css: "hue-rotate(15deg) saturate(.8)" }, { key: "vintage", label: "Vintage", css: "sepia(.55) contrast(.9)" }, { key: "bw", label: "B&W", css: "grayscale(1) contrast(1.1)" }, { key: "purple", label: "Purple", css: "hue-rotate(285deg) saturate(.85)" }, { key: "glow", label: "Glow", css: "brightness(1.15) saturate(1.25)" },
+  { key: "none", label: "Original", css: "none" },
+  { key: "dreamy", label: "Dreamy", css: "brightness(1.08) saturate(.8) blur(.2px)" },
+  { key: "warm", label: "Warm", css: "sepia(.25) saturate(1.3)" },
+  { key: "cool", label: "Cool", css: "hue-rotate(15deg) saturate(.8)" },
+  { key: "vintage", label: "Vintage", css: "sepia(.55) contrast(.9)" },
+  { key: "bw", label: "B&W", css: "grayscale(1) contrast(1.1)" },
+  { key: "purple", label: "Purple", css: "hue-rotate(285deg) saturate(.85)" },
+  { key: "glow", label: "Glow", css: "brightness(1.15) saturate(1.25)" },
 ];
 const stickers = ["♡", "✦", "✿", "☾", "★", "🦋", "🎀", "✨"];
+const SLOTS: [number, number, number, number][] = [
+  [30, 29, 481, 481],
+  [570, 29, 481, 481],
+  [30, 530, 481, 483],
+  [570, 530, 481, 483],
+  [30, 1043, 481, 483],
+  [570, 1043, 481, 483],
+];
+const MAX_PHOTOS = 6;
+const TEMPLATE_SRC = "/strip-template.png";
 
-function makeCode() { return String(Math.floor(100000 + Math.random() * 900000)); }
-function Icon({ children }: { children: React.ReactNode }) { return <span className="grid size-9 place-items-center rounded-full bg-[#f8d7dc] text-[#8d5265]">{children}</span>; }
+function makeCode() {
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+function Icon({ children }: { children: React.ReactNode }) {
+  return <span className="grid size-9 place-items-center rounded-full bg-[#f8d7dc] text-[#8d5265]">{children}</span>;
+}
 
 export default function BoothPage() {
-  return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#fffaf8] text-[#765581]">Menyiapkan booth...</div>}><BoothContent /></Suspense>;
+  return (
+    <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#fffaf8] text-[#765581]">Menyiapkan booth...</div>}>
+      <BoothContent />
+    </Suspense>
+  );
 }
 
 function BoothContent() {
@@ -27,46 +53,91 @@ function BoothContent() {
   const [code, setCode] = useState(prefilled);
   const [roomCode, setRoomCode] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [copied, setCopied] = useState(false);
   const [filter, setFilter] = useState<FilterKey>("none");
-  const [countdown, setCountdown] = useState<number | null>(null);
+  const [message, setMessage] = useState("selalu dekat, walau berjauhan");
   const [photos, setPhotos] = useState<string[]>([]);
   const [partnerConnected, setPartnerConnected] = useState(false);
-  const [partnerName, setPartnerName] = useState("Menunggu pasangan...");
-  const [message, setMessage] = useState("selalu dekat, walau berjauhan");
-  const [layout, setLayout] = useState(6);
-  const [editor, setEditor] = useState<"you" | "partner" | null>(null);
-  const [stripReady] = useState(true);
+  const [partnerName, setPartnerName] = useState("Pasangan");
+  const [isHost, setIsHost] = useState(false);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
   const [chosenSticker, setChosenSticker] = useState<string | null>(null);
   const [stickerItems, setStickerItems] = useState<{ char: string; x: number; y: number }[]>([]);
-  const [captureBusy, setCaptureBusy] = useState(false);
-  const [turn, setTurn] = useState<"you" | "partner">("you");
+
   const localVideo = useRef<HTMLVideoElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const stripRef = useRef<HTMLCanvasElement>(null);
+  const localStream = useRef<MediaStream | null>(null);
   const peer = useRef<Peer | null>(null);
   const connection = useRef<ReturnType<Peer["connect"]> | null>(null);
-  const localStream = useRef<MediaStream | null>(null);
-  const stripRef = useRef<HTMLCanvasElement>(null);
   const handleMessageRef = useRef<(data: { type: string; [key: string]: unknown }) => void>(() => undefined);
+  const countdownTimer = useRef<number | null>(null);
 
-  const stop = useCallback(() => { localStream.current?.getTracks().forEach((track) => track.stop()); peer.current?.destroy(); peer.current = null; connection.current = null; }, []);
+  const currentFilter = filters.find((item) => item.key === filter) ?? filters[0];
+  const isMyTurn = isHost ? photos.length % 2 === 0 : photos.length % 2 === 1;
+  const lastOwnerIsMe = photos.length > 0 && (isHost ? (photos.length - 1) % 2 === 0 : (photos.length - 1) % 2 === 1);
+  const canRetake = lastOwnerIsMe && !busy && countdown === null;
+  const canCapture = partnerConnected && isMyTurn && photos.length < MAX_PHOTOS && !busy && countdown === null;
+
+  const send = useCallback((data: Record<string, unknown>) => {
+    try {
+      connection.current?.send(data);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const stop = useCallback(() => {
+    if (countdownTimer.current !== null) window.clearInterval(countdownTimer.current);
+    countdownTimer.current = null;
+    localStream.current?.getTracks().forEach((track) => track.stop());
+    localStream.current = null;
+    peer.current?.destroy();
+    peer.current = null;
+    connection.current = null;
+  }, []);
   useEffect(() => () => stop(), [stop]);
 
   const setupMedia = useCallback(async () => {
     if (localStream.current) return localStream.current;
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720, facingMode: "user" }, audio: false });
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
+      audio: false,
+    });
     localStream.current = stream;
-    if (localVideo.current) { localVideo.current.srcObject = stream; await localVideo.current.play().catch(() => undefined); }
     return stream;
   }, []);
+
+  useEffect(() => {
+    if (phase !== "room") return;
+    const video = localVideo.current;
+    const stream = localStream.current;
+    if (!video || !stream) return;
+    if (video.srcObject !== stream) video.srcObject = stream;
+    video.play().catch(() => undefined);
+  }, [phase, isHost]);
+
+  const handleMessage = useCallback((data: { type: string; [key: string]: unknown }) => {
+    if (data.type === "hello") setPartnerName(String(data.name || "Pasangan"));
+    if (data.type === "photo") {
+      setPhotos((current) => (current.length >= MAX_PHOTOS ? current : [...current, String(data.image)]));
+    }
+    if (data.type === "retake") {
+      setPhotos((current) => current.slice(0, -1));
+    }
+  }, []);
+  useEffect(() => {
+    handleMessageRef.current = handleMessage;
+  }, [handleMessage]);
 
   const attachPeer = useCallback((instance: Peer, host: boolean, targetCode: string, displayName: string) => {
     peer.current = instance;
     let connected = false;
-    const fail = (message: string) => {
+    const fail = (text: string) => {
       if (connected) return;
       setPartnerConnected(false);
-      setError(message);
+      setError(text);
       setPhase("lobby");
       instance.destroy();
     };
@@ -74,7 +145,6 @@ function BoothContent() {
       if (err.type === "peer-unavailable") fail("Kode room tidak ditemukan atau room sudah ditutup.");
       else if (err.type !== "disconnected") fail("Koneksi gagal. Coba lagi.");
     });
-    instance.on("call", (call) => { call.answer(localStream.current ?? undefined); call.on("stream", () => setPartnerConnected(true)); });
     instance.on("connection", (incoming) => {
       connection.current = incoming;
       incoming.on("open", () => {
@@ -82,102 +152,481 @@ function BoothContent() {
         setPartnerConnected(true);
         setPhase("room");
         incoming.send({ type: "hello", name: displayName });
-        if (host && localStream.current) {
-          const call = instance.call(incoming.peer, localStream.current);
-          call.on("stream", () => setPartnerConnected(true));
-        }
       });
-      incoming.on("close", () => { connected = false; setPartnerConnected(false); setPartnerName("Pasangan terputus"); });
+      incoming.on("close", () => {
+        connected = false;
+        setPartnerConnected(false);
+        setPartnerName("Pasangan terputus");
+      });
       incoming.on("data", (data) => handleMessageRef.current(data as { type: string; [key: string]: unknown }));
     });
     instance.on("open", () => {
       if (host) return;
       const incoming = instance.connect(`rindubooth-${targetCode}`, { reliable: true });
       connection.current = incoming;
-       incoming.on("open", () => { connected = true; setPartnerConnected(true); setPhase("room"); incoming.send({ type: "hello", name: displayName }); instance.call(`rindubooth-${targetCode}`, localStream.current!); });
-
+      incoming.on("open", () => {
+        connected = true;
+        setPartnerConnected(true);
+        setPhase("room");
+        incoming.send({ type: "hello", name: displayName });
+      });
       incoming.on("error", () => fail("Kode room tidak ditemukan atau room sudah ditutup."));
-      incoming.on("close", () => { if (!connected) fail("Kode room tidak ditemukan atau room sudah ditutup."); });
-      window.setTimeout(() => { if (!connected) fail("Kode room tidak ditemukan atau room sudah ditutup."); }, 10000);
+      incoming.on("close", () => {
+        if (!connected) fail("Kode room tidak ditemukan atau room sudah ditutup.");
+      });
+      window.setTimeout(() => {
+        if (!connected) fail("Kode room tidak ditemukan atau room sudah ditutup.");
+      }, 10000);
     });
   }, []);
 
-  const handleMessage = useCallback((data: { type: string; [key: string]: unknown }) => {
-    if (data.type === "hello") setPartnerName(String(data.name));
-    if (data.type === "photo") { setPhotos((current) => [...current, String(data.image)].slice(-6)); setTurn("you"); setCaptureBusy(false); }
-    if (data.type === "filter") setFilter(data.value as FilterKey);
-    if (data.type === "message") setMessage(String(data.value));
-  }, []);
-  useEffect(() => { handleMessageRef.current = handleMessage; }, [handleMessage]);
-
   const startRoom = async (host: boolean) => {
-    if (!name.trim()) { setError("Tulis namamu dulu."); return; }
+    if (!name.trim()) {
+      setError("Tulis namamu dulu, ya.");
+      return;
+    }
+    if (!host) {
+      const nextCode = code.trim();
+      if (!/^\d{6}$/.test(nextCode)) {
+        setError("Kode room harus 6 angka. Minta kode dari pemilik room.");
+        return;
+      }
+    }
     setError("");
+    setNotice("");
     try {
       await setupMedia();
-             if (host) { const nextCode = makeCode(); setRoomCode(nextCode); setPhase("waiting"); const instance = new Peer(`rindubooth-${nextCode}`); attachPeer(instance, true, nextCode, name.trim()); }
-             else { const nextCode = code.trim(); if (!/^\d{6}$/.test(nextCode)) { setError("Kode room harus 6 angka."); return; } setRoomCode(nextCode); setPhase("room"); const instance = new Peer(); attachPeer(instance, false, nextCode, name.trim()); }
-    } catch { setError("Kamera tidak bisa diakses. Izinkan kamera lalu coba lagi."); }
+      if (host) {
+        setIsHost(true);
+        const nextCode = makeCode();
+        setRoomCode(nextCode);
+        setPhase("waiting");
+        const instance = new Peer(`rindubooth-${nextCode}`);
+        attachPeer(instance, true, nextCode, name.trim());
+      } else {
+        setIsHost(false);
+        const nextCode = code.trim();
+        setRoomCode(nextCode);
+        setPhase("room");
+        const instance = new Peer();
+        attachPeer(instance, false, nextCode, name.trim());
+      }
+    } catch {
+      setError("Kamera tidak bisa diakses. Izinkan kamera di browser lalu coba lagi.");
+    }
   };
 
-  const enterRoom = () => { if (partnerConnected) setPhase("room"); else setPhase("room"); };
-  const capturePhoto = useCallback(() => {
-    const video = localVideo.current; const target = canvas.current; if (!video || !target) return;
-    target.width = 640; target.height = 480; const ctx = target.getContext("2d"); if (!ctx) return;
-    ctx.save(); ctx.translate(target.width, 0); ctx.scale(-1, 1); ctx.filter = filters.find((item) => item.key === filter)?.css ?? "none"; ctx.drawImage(video, 0, 0, target.width, target.height); ctx.restore();
-    const image = target.toDataURL("image/jpeg", .86);
-    setPhotos((current) => [...current, image].slice(-6));
-    connection.current?.send({ type: "photo", image });
-    setTurn("partner");
-    setCaptureBusy(false);
-  }, [filter]);
-  const startCountdown = useCallback((at = 0) => {
-    const target = at;
-    const tick = () => { const left = Math.ceil((target - Date.now()) / 1000); if (left > 0) { setCountdown(left); window.setTimeout(tick, 120); } else { setCountdown(null); capturePhoto(); } }; tick();
-  }, [capturePhoto]);
-  const takePhoto = () => {
-    if (!partnerConnected || captureBusy || photos.length >= 6 || turn !== "you") return;
-    setCaptureBusy(true);
-    startCountdown(Date.now() + 3200);
+  const capture = useCallback(() => {
+    const video = localVideo.current;
+    if (!video) return;
+    if (!video.videoWidth || !video.videoHeight) {
+      setNotice("Kamera belum siap. Tunggu sebentar lalu coba lagi.");
+      return;
+    }
+    const size = Math.min(video.videoWidth, video.videoHeight);
+    const sx = (video.videoWidth - size) / 2;
+    const sy = (video.videoHeight - size) / 2;
+    const target = document.createElement("canvas");
+    target.width = 720;
+    target.height = 720;
+    const ctx = target.getContext("2d");
+    if (!ctx) return;
+    ctx.save();
+    ctx.translate(target.width, 0);
+    ctx.scale(-1, 1);
+    ctx.filter = currentFilter.css;
+    ctx.drawImage(video, sx, sy, size, size, 0, 0, target.width, target.height);
+    ctx.restore();
+    const image = target.toDataURL("image/jpeg", 0.9);
+    setPhotos((current) => (current.length >= MAX_PHOTOS ? current : [...current, image]));
+    send({ type: "photo", image });
+    setNotice("");
+  }, [currentFilter.css, send]);
+
+  const startCapture = useCallback(() => {
+    if (!canCapture) return;
+    setBusy(true);
+    setNotice("");
+    let remaining = 3;
+    setCountdown(remaining);
+    countdownTimer.current = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining > 0) {
+        setCountdown(remaining);
+      } else {
+        if (countdownTimer.current !== null) window.clearInterval(countdownTimer.current);
+        countdownTimer.current = null;
+        setCountdown(null);
+        capture();
+        setBusy(false);
+      }
+    }, 800);
+  }, [canCapture, capture]);
+
+  const retake = () => {
+    if (!canRetake) return;
+    setPhotos((current) => current.slice(0, -1));
+    send({ type: "retake" });
+    setNotice("Foto terakhir dihapus. Silakan jepret ulang.");
   };
-  const retakeLatest = () => { if (!photos.length || captureBusy) return; setPhotos((current) => current.slice(0, -1)); setTurn("you"); setCaptureBusy(false); };
-  const downloadStrip = () => { const image = stripRef.current?.toDataURL("image/png"); if (!image) return; const link = document.createElement("a"); link.href = image; link.download = "rindubooth-strip.png"; link.click(); };
-  const copyInvite = async () => { try { await navigator.clipboard?.writeText(`${window.location.origin}/booth?kode=${roomCode}`); setCopied(true); window.setTimeout(() => setCopied(false), 1800); } catch { setError("Link gagal disalin. Salin kode room secara manual."); } };
+
+  const copyInvite = async () => {
+    try {
+      await navigator.clipboard?.writeText(`${window.location.origin}/booth?kode=${roomCode}`);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setError("Link gagal disalin. Salin kode room secara manual.");
+    }
+  };
 
   useEffect(() => {
-    if (phase !== "room" || !stripRef.current) return;
-    let cancelled = false;
+    if (phase !== "room") return;
     const target = stripRef.current;
+    if (!target) return;
+    let cancelled = false;
     const render = async () => {
       const template = new Image();
-      template.src = "/strip-template.png";
-      await new Promise<void>((resolve) => { template.onload = () => resolve(); template.onerror = () => resolve(); });
+      template.src = TEMPLATE_SRC;
+      await new Promise<void>((resolve) => {
+        template.onload = () => resolve();
+        template.onerror = () => resolve();
+      });
       if (cancelled) return;
-      target.width = template.naturalWidth || 1081;
-      target.height = template.naturalHeight || 1555;
+      target.width = template.naturalWidth || 1080;
+      target.height = template.naturalHeight || 1920;
       const ctx = target.getContext("2d");
       if (!ctx) return;
       ctx.clearRect(0, 0, target.width, target.height);
-      if (template.complete && template.naturalWidth) ctx.drawImage(template, 0, 0);
-      const slots = [[30, 29, 481, 481], [570, 29, 481, 481], [30, 530, 481, 483], [570, 530, 481, 483], [30, 1043, 481, 483], [570, 1043, 481, 483]];
-      await Promise.all(photos.map(async (photo, index) => {
+      if (template.naturalWidth) ctx.drawImage(template, 0, 0);
+      for (let index = 0; index < photos.length; index += 1) {
+        const photo = photos[index];
+        const slot = SLOTS[index];
+        if (!photo || !slot) continue;
         const image = new Image();
         image.src = photo;
-        await new Promise<void>((resolve) => { image.onload = () => resolve(); image.onerror = () => resolve(); });
-        const slot = slots[index];
-        if (!cancelled && slot && image.naturalWidth) ctx.drawImage(image, slot[0], slot[1], slot[2], slot[3]);
-      }));
-      if (!cancelled && message) { ctx.fillStyle = "#765581"; ctx.font = "32px sans-serif"; ctx.fillText(message, 40, target.height - 45); }
-      if (!cancelled) { ctx.font = "42px sans-serif"; stickerItems.forEach((sticker) => ctx.fillText(sticker.char, sticker.x, sticker.y)); }
+        await new Promise<void>((resolve) => {
+          image.onload = () => resolve();
+          image.onerror = () => resolve();
+        });
+        if (cancelled) return;
+        if (image.naturalWidth) ctx.drawImage(image, slot[0], slot[1], slot[2], slot[3]);
+      }
+      if (cancelled) return;
+      if (message.trim()) {
+        ctx.fillStyle = "#765581";
+        ctx.font = "34px Arial, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(message.trim(), target.width / 2, target.height - 58);
+      }
+      stickerItems.forEach((sticker) => {
+        ctx.font = "72px Arial, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(sticker.char, sticker.x * target.width, sticker.y * target.height);
+      });
     };
     void render();
-    return () => { cancelled = true; };
-  }, [photos, message, phase, stickerItems]);
+    return () => {
+      cancelled = true;
+    };
+  }, [photos, message, stickerItems, phase]);
 
-  if (phase === "lobby") return <main className="min-h-screen bg-[#fffaf8] px-5 py-6 text-[#4b394d]"><header className="mx-auto flex max-w-6xl items-center justify-between"><Link href="/" className="flex items-center gap-2 font-bold"><Icon>♡</Icon> RinduBooth</Link><Link href="/" className="text-sm text-[#806f80]">Kembali ke beranda</Link></header><section className="mx-auto grid max-w-5xl gap-10 py-16 lg:grid-cols-[.8fr_1.2fr] lg:items-center"><div><p className="text-xs font-bold uppercase tracking-[.22em] text-[#c17d8b]">your private little booth</p><h1 className="mt-4 text-5xl font-semibold leading-[1.05] tracking-[-.06em]">Satu room.<br /><em className="font-serif font-normal text-[#d8798d]">Dua hati.</em></h1><p className="mt-5 max-w-sm leading-7 text-[#7d6f7e]">Tulis nama, buat room, lalu kirim kode enam angka kepada pasangan. Kamera hanya tampil di perangkat masing-masing.</p></div><div className="rounded-[2rem] border border-[#eedfdc] bg-white p-7 shadow-[0_20px_60px_-35px_#8d687b]"><label className="text-sm font-semibold">Nama kamu</label><input value={name} onChange={(event) => setName(event.target.value)} placeholder="misalnya: Naya" className="mt-2 w-full rounded-2xl border border-[#eadcda] bg-[#fffaf8] px-4 py-3 outline-none placeholder:text-[#b7aab5]" /><button onClick={() => startRoom(true)} className="mt-5 w-full rounded-2xl bg-[#765581] px-5 py-3.5 font-bold text-white transition hover:bg-[#63466e]">Buat room baru <span className="ml-1">→</span></button><div className="my-6 flex items-center gap-3 text-xs text-[#b1a3af]"><span className="h-px flex-1 bg-[#eee3e0]" /> ATAU <span className="h-px flex-1 bg-[#eee3e0]" /></div><label className="text-sm font-semibold">Gabung dengan kode</label><div className="mt-2 flex gap-2"><input value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="123456" className="min-w-0 flex-1 rounded-2xl border border-[#eadcda] bg-[#fffaf8] px-4 py-3 tracking-[.18em] outline-none placeholder:text-[#b7aab5]" /><button onClick={() => startRoom(false)} className="rounded-2xl border border-[#d9c5d9] px-5 font-bold text-[#765581] hover:bg-[#faf3f7]">Gabung</button></div>{error && <p className="mt-4 text-sm text-[#c05d6f]">{error}</p>}<p className="mt-6 text-center text-xs text-[#a99ba7]">Kamera saja · tanpa pendaftaran · privat</p></div></section></main>;
+  const download = () => {
+    const target = stripRef.current;
+    if (!target) return;
+    const link = document.createElement("a");
+    link.download = `rindubooth-${roomCode || "strip"}.png`;
+    link.href = target.toDataURL("image/png");
+    link.click();
+  };
 
-  if (phase === "waiting") return <main className="min-h-screen bg-[#fffaf8] px-5 py-6 text-[#4b394d]"><header className="mx-auto flex max-w-6xl items-center justify-between"><Link href="/" className="flex items-center gap-2 font-bold"><Icon>♡</Icon> RinduBooth</Link><button onClick={() => { stop(); setPhase("lobby"); }} className="text-sm text-[#806f80]">Batalkan</button></header><section className="mx-auto flex max-w-lg flex-col items-center py-24 text-center"><div className="float grid size-20 place-items-center rounded-full bg-[#f9dfe2] text-4xl text-[#b8667b]">♡</div><p className="mt-8 text-xs font-bold uppercase tracking-[.22em] text-[#c17d8b]">room kamu siap</p><h1 className="mt-3 text-4xl font-semibold">Ajak pasanganmu masuk</h1><p className="mt-4 text-[#827383]">Kirim kode ini atau link undangan ke pasanganmu.</p><div className="mt-8 rounded-3xl border border-[#eedfdb] bg-white px-12 py-6 shadow-xl shadow-[#c5a4b0]/10"><span className="text-4xl font-bold tracking-[.25em] text-[#765581]">{roomCode}</span></div><button onClick={copyInvite} className="mt-5 rounded-full border border-[#dcc8d9] px-6 py-3 text-sm font-bold text-[#765581]">{copied ? "Link tersalin ✓" : "Salin link undangan"}</button><button onClick={enterRoom} className="mt-12 text-sm text-[#9a8999] underline underline-offset-4">Masuk ke booth sekarang</button></section></main>;
+  const placeSticker = (event: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!chosenSticker) return;
+    const target = event.currentTarget;
+    const rect = target.getBoundingClientRect();
+    const x = (event.clientX - rect.left) / rect.width;
+    const y = (event.clientY - rect.top) / rect.height;
+    setStickerItems((current) => [...current, { char: chosenSticker, x, y }]);
+  };
 
-  const currentFilter = filters.find((item) => item.key === filter) ?? filters[0];
-  return <main className="min-h-screen bg-[#f8f3f2] text-[#4b394d]"><header className="flex items-center justify-between border-b border-[#e9dfdd] bg-[#fffaf8] px-5 py-4 lg:px-8"><Link href="/" className="flex items-center gap-2 font-bold"><Icon>♡</Icon> RinduBooth</Link><div className="flex items-center gap-3 text-sm"><span className={`size-2 rounded-full ${partnerConnected ? "bg-[#76b68e]" : "bg-[#edb476]"}`} />{partnerConnected ? partnerName : "Menunggu pasangan"}<button onClick={() => { stop(); setPhase("lobby"); }} className="ml-3 rounded-full border border-[#e3d3d4] px-4 py-2 text-xs font-bold text-[#806f80]">Keluar</button></div></header><div className="mx-auto grid max-w-7xl gap-5 p-5 lg:grid-cols-[1.2fr_.8fr] lg:p-8"><section className="rounded-[2rem] bg-[#2f2635] p-4 shadow-xl"><div className="grid gap-3"><div className="relative min-h-[22rem] overflow-hidden rounded-2xl bg-[#5d4c61] sm:min-h-[30rem]"><video ref={localVideo} muted playsInline className="size-full object-cover" style={{ filter: currentFilter.css, transform: "scaleX(-1)" }} /><span className="absolute bottom-3 left-3 rounded-full bg-black/30 px-3 py-1 text-xs text-white">Kamera kamu</span></div><div className="rounded-2xl border border-white/10 bg-white/5 p-4 text-sm text-white/75">{partnerConnected ? `${partnerName} sudah masuk. Giliranmu mengambil foto.` : "Kirim kode room ke pasangan. Kalian masing-masing hanya melihat kamera sendiri."}</div></div><div className="mt-4 flex flex-wrap items-center justify-between gap-4 px-1"><div><p className="text-xs uppercase tracking-[.18em] text-white/45">room</p><p className="font-bold tracking-[.2em] text-white">{roomCode}</p></div><button onClick={() => { if (photos.length >= layout) { setPhotos([]); setCaptureBusy(false); return; } takePhoto(); }} disabled={!partnerConnected || captureBusy || countdown !== null || turn !== "you" || photos.length >= 6} className="rounded-full bg-[#f2a2ae] px-7 py-3 font-bold text-[#51384c] shadow-lg shadow-[#f2a2ae]/20 disabled:opacity-50">{countdown ? `Ambil foto ${countdown}` : photos.length >= 6 ? "Strip penuh" : turn === "you" ? "Giliran kamu · Ambil foto ✦" : "Menunggu pasangan"}</button><div className="text-right text-xs text-white/50">{photos.length} / 6 foto</div></div>{countdown && <div className="pointer-events-none fixed inset-0 z-20 grid place-items-center"><div className="grid size-32 place-items-center rounded-full bg-white/90 text-6xl font-bold text-[#765581] shadow-2xl">{countdown}</div></div>}<canvas ref={canvas} className="hidden" /></section><aside className="space-y-5"><section className="rounded-[2rem] border border-[#eadedb] bg-[#fffaf8] p-5"><div className="flex items-center justify-between"><h2 className="font-semibold">Preview strip</h2><span className="text-xs text-[#a697a5]">{layout} foto</span></div><div className="mt-4 flex justify-center rounded-2xl bg-[#eee4e0] p-4"><button onClick={retakeLatest} disabled={!photos.length || captureBusy} className="rounded-full border border-[#dcc8d9] px-4 py-2 text-xs font-bold text-[#765581]">Ulangi foto terakhir</button><button onClick={downloadStrip} disabled={!photos.length} className="rounded-full bg-[#765581] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Simpan strip</button><canvas ref={stripRef} className="max-h-[430px] w-auto max-w-full rounded shadow-lg" /></div><input value={message} onChange={(event) => { const value = event.target.value; setMessage(value); connection.current?.send({ type: "message", value }); }} className="mt-4 w-full rounded-xl border border-[#eaddd9] bg-white px-3 py-2 text-sm outline-none" placeholder="Tulis pesan di strip..." /><button onClick={() => { const link = document.createElement("a"); link.download = `rindubooth-${roomCode}.png`; link.href = stripRef.current?.toDataURL("image/png") ?? ""; link.click(); }} disabled={!stripReady} className="mt-3 w-full rounded-xl bg-[#765581] py-3 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">Download strip ↓</button></section><section className="rounded-[2rem] border border-[#eadedb] bg-[#fffaf8] p-5"><div className="flex items-center justify-between"><h2 className="font-semibold">Edit momen</h2><button onClick={() => { const value = editor === "you" ? null : "you"; setEditor(value); connection.current?.send({ type: "editor", value }); }} className="text-xs font-bold text-[#a8667a]">{editor === "you" ? "Lepas editor" : editor === "partner" ? "Partner mengedit" : "Jadi editor"}</button></div><p className="mt-5 text-xs font-bold uppercase tracking-[.15em] text-[#a697a5]">Filter</p><div className="mt-3 flex flex-wrap gap-2">{filters.map((item) => <button key={item.key} onClick={() => { setFilter(item.key); connection.current?.send({ type: "filter", value: item.key }); }} disabled={editor === "partner"} className={`rounded-full border px-3 py-1.5 text-xs ${filter === item.key ? "border-[#c994a5] bg-[#f9e4e5] text-[#9b5e71]" : "border-[#e8dcda] text-[#8c7d8c]"} disabled:opacity-40`}>{item.label}</button>)}</div><p className="mt-5 text-xs font-bold uppercase tracking-[.15em] text-[#a697a5]">Jumlah foto</p><div className="mt-3 flex gap-2">{[2, 3, 4].map((value) => <button key={value} onClick={() => { setLayout(value); connection.current?.send({ type: "layout", value }); }} disabled={editor === "partner"} className={`rounded-xl px-5 py-2 text-sm font-bold ${layout === value ? "bg-[#765581] text-white" : "bg-[#f4eae8] text-[#8c7d8c]"}`}>{value}</button>)}</div><p className="mt-5 text-xs font-bold uppercase tracking-[.15em] text-[#a697a5]">Sticker</p><div className="mt-3 flex flex-wrap gap-2">{stickers.map((sticker) => <button key={sticker} onClick={() => { setChosenSticker(sticker); setStickerItems((items) => { const next = [...items, { char: sticker, x: 260, y: 100 + items.length * 25 }]; connection.current?.send({ type: "stickers", value: next }); return next; }); }} className={`grid size-9 place-items-center rounded-xl bg-[#f4eae8] text-lg ${chosenSticker === sticker ? "ring-2 ring-[#d897a7]" : ""}`}>{sticker}</button>)}</div></section></aside></div><section className="rounded-[2rem] bg-white p-5 shadow-xl"><div className="mb-4 flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-xl font-semibold text-[#765581]">Preview strip</h2><p className="text-sm text-[#9a8999]">{photos.length} / 6 foto tersimpan</p></div><div className="flex gap-2"><button onClick={retakeLatest} disabled={!photos.length || captureBusy} className="rounded-full border border-[#dcc8d9] px-4 py-2 text-xs font-bold text-[#765581]">Ulangi foto terakhir</button><button onClick={downloadStrip} disabled={!photos.length} className="rounded-full bg-[#765581] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Simpan strip</button></div></div><canvas ref={stripRef} className="max-h-[70vh] w-full rounded-2xl bg-[#fffaf8] object-contain" /></section><canvas ref={canvas} className="hidden" /></main>;
+  if (phase === "lobby")
+    return (
+      <main className="min-h-screen bg-[#fffaf8] px-5 py-6 text-[#4b394d]">
+        <header className="mx-auto flex max-w-6xl items-center justify-between">
+          <Link href="/" className="flex items-center gap-2 font-bold">
+            <Icon>♡</Icon> RinduBooth
+          </Link>
+          <Link href="/" className="text-sm text-[#806f80]">
+            Kembali ke beranda
+          </Link>
+        </header>
+        <section className="mx-auto grid max-w-5xl gap-10 py-12 lg:grid-cols-[.9fr_1.1fr] lg:items-center lg:py-16">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[.22em] text-[#c17d8b]">mulai di sini</p>
+            <h1 className="mt-4 text-4xl font-semibold leading-[1.05] tracking-[-.05em] sm:text-5xl">
+              Foto bareng<br />
+              <em className="font-serif font-normal text-[#d8798d]">walau berjauhan.</em>
+            </h1>
+            <p className="mt-5 max-w-sm leading-7 text-[#7d6f7e]">
+              Kamu dan pasangan akan bergantian berfoto. Setiap orang hanya melihat kameranya sendiri, lalu hasilnya digabung jadi satu strip.
+            </p>
+            <ol className="mt-8 space-y-3 text-sm text-[#6f6272]">
+              <li className="flex gap-3">
+                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-[#f9e1e3] text-xs font-bold text-[#b8667b]">1</span>
+                Isi namamu, lalu tekan <b className="mx-1">Buat room</b> (kalau kamu yang mengundang).
+              </li>
+              <li className="flex gap-3">
+                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-[#f9e1e3] text-xs font-bold text-[#b8667b]">2</span>
+                Bagikan kode 6 angka ke pasangan. Dia membuka halaman ini lalu memilih <b className="mx-1">Gabung</b>.
+              </li>
+              <li className="flex gap-3">
+                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-[#f9e1e3] text-xs font-bold text-[#b8667b]">3</span>
+                Kalian bergantian jepret foto sampai 6 kali, lalu unduh strip-nya.
+              </li>
+            </ol>
+          </div>
+          <div className="rounded-[2rem] border border-[#eedfdc] bg-white p-6 shadow-[0_20px_60px_-35px_#8d687b] sm:p-8">
+            <label className="text-sm font-semibold">Nama kamu</label>
+            <input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="misalnya: Naya"
+              className="mt-2 w-full rounded-2xl border border-[#eadcda] bg-[#fffaf8] px-4 py-3 outline-none placeholder:text-[#b7aab5]"
+            />
+            <button
+              onClick={() => startRoom(true)}
+              className="mt-5 w-full rounded-2xl bg-[#765581] px-5 py-3.5 font-bold text-white transition hover:bg-[#63466e]"
+            >
+              Buat room baru <span className="ml-1">→</span>
+            </button>
+            <p className="mt-2 text-center text-xs text-[#a294a2]">Pilih ini kalau kamu yang mengundang pasangan.</p>
+            <div className="my-6 flex items-center gap-3 text-xs text-[#b1a3af]">
+              <span className="h-px flex-1 bg-[#eee3e0]" /> SUDAH PUNYA KODE <span className="h-px flex-1 bg-[#eee3e0]" />
+            </div>
+            <label className="text-sm font-semibold">Kode room dari pasangan</label>
+            <div className="mt-2 flex gap-2">
+              <input
+                value={code}
+                onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                placeholder="123456"
+                inputMode="numeric"
+                className="min-w-0 flex-1 rounded-2xl border border-[#eadcda] bg-[#fffaf8] px-4 py-3 tracking-[.18em] outline-none placeholder:text-[#b7aab5]"
+              />
+              <button
+                onClick={() => startRoom(false)}
+                className="rounded-2xl border border-[#dcc8d9] px-5 py-3 font-bold text-[#765581] transition hover:bg-[#f7eef3]"
+              >
+                Gabung
+              </button>
+            </div>
+            {error && <p className="mt-4 rounded-xl bg-[#fde9ec] px-4 py-3 text-sm text-[#b0495f]">{error}</p>}
+          </div>
+        </section>
+      </main>
+    );
+
+  if (phase === "waiting")
+    return (
+      <main className="min-h-screen bg-[#fffaf8] px-5 py-6 text-[#4b394d]">
+        <header className="mx-auto flex max-w-6xl items-center justify-between">
+          <Link href="/" className="flex items-center gap-2 font-bold">
+            <Icon>♡</Icon> RinduBooth
+          </Link>
+          <button onClick={() => { stop(); setPhase("lobby"); }} className="text-sm text-[#806f80]">
+            Batalkan
+          </button>
+        </header>
+        <section className="mx-auto flex max-w-lg flex-col items-center py-20 text-center">
+          <div className="float grid size-20 place-items-center rounded-full bg-[#f9dfe2] text-4xl text-[#b8667b]">♡</div>
+          <p className="mt-8 text-xs font-bold uppercase tracking-[.22em] text-[#c17d8b]">room kamu siap</p>
+          <h1 className="mt-3 text-4xl font-semibold">Ajak pasanganmu masuk</h1>
+          <p className="mt-4 max-w-sm text-[#827383]">Kirim kode 6 angka di bawah, atau salin link undangannya. Kamu menunggu di sini sampai dia bergabung.</p>
+          <div className="mt-8 rounded-3xl border border-[#eedfdb] bg-white px-12 py-6 shadow-xl shadow-[#c5a4b0]/10">
+            <span className="text-4xl font-bold tracking-[.25em] text-[#765581]">{roomCode}</span>
+          </div>
+          <button onClick={copyInvite} className="mt-5 rounded-full border border-[#dcc8d9] px-6 py-3 text-sm font-bold text-[#765581]">
+            {copied ? "Link tersalin ✓" : "Salin link undangan"}
+          </button>
+          <button onClick={() => setPhase("room")} className="mt-10 text-sm text-[#9a8999] underline underline-offset-4">
+            Masuk ke booth sekarang
+          </button>
+        </section>
+      </main>
+    );
+
+  const myRoleLabel = isHost ? "Pemilik room" : "Tamu";
+
+  const renderPanel = (role: "host" | "guest") => {
+    const mine = (role === "host") === isHost;
+    const label = role === "host" ? "Pemilik room" : "Tamu";
+    const big = role === "host";
+    return (
+      <div className={`relative overflow-hidden rounded-3xl bg-[#5d4c61] ${big ? "aspect-[4/3]" : "aspect-video"}`}>
+        {mine ? (
+          <video ref={localVideo} muted playsInline className="size-full object-cover" style={{ filter: currentFilter.css, transform: "scaleX(-1)" }} />
+        ) : (
+          <div className="grid size-full place-items-center text-center text-white/70">
+            <div>
+              <div className="mx-auto mb-2 grid size-12 place-items-center rounded-full bg-white/10 text-2xl">♡</div>
+              <p className="text-sm">{partnerConnected ? partnerName : "Menunggu pasangan..."}</p>
+              <p className="mt-1 text-xs text-white/45">Kamera hanya tampil di perangkatnya sendiri</p>
+            </div>
+          </div>
+        )}
+        <span className="absolute left-3 top-3 rounded-full bg-black/35 px-3 py-1 text-xs font-semibold text-white">
+          {label}
+          {mine ? " · kamu" : ""}
+        </span>
+        {mine && countdown !== null && (
+          <div className="absolute inset-0 grid place-items-center bg-black/30">
+            <span className="text-7xl font-bold text-white drop-shadow">{countdown}</span>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <main className="min-h-screen bg-[#f8f3f2] text-[#4b394d]">
+      <header className="flex items-center justify-between border-b border-[#e9dfdd] bg-[#fffaf8] px-5 py-4 lg:px-8">
+        <Link href="/" className="flex items-center gap-2 font-bold">
+          <Icon>♡</Icon> RinduBooth
+        </Link>
+        <div className="flex items-center gap-3 text-sm">
+          <span className={`size-2 rounded-full ${partnerConnected ? "bg-[#76b68e]" : "bg-[#edb476]"}`} />
+          <span className="max-w-[10rem] truncate">{partnerConnected ? partnerName : "Menunggu pasangan"}</span>
+          <span className="hidden rounded-full bg-[#f1e5ee] px-3 py-1 text-xs font-semibold text-[#765581] sm:inline">
+            Kamu: {myRoleLabel}
+          </span>
+          <button
+            onClick={() => { stop(); setPhase("lobby"); setPhotos([]); setStickerItems([]); }}
+            className="ml-1 rounded-full border border-[#e3d3d4] px-4 py-2 text-xs font-bold text-[#806f80]"
+          >
+            Keluar
+          </button>
+        </div>
+      </header>
+
+      <div className="mx-auto grid max-w-7xl gap-5 p-4 lg:grid-cols-[1.15fr_.85fr] lg:p-8">
+        <section className="rounded-[2rem] bg-[#2f2635] p-4 shadow-xl">
+          <div className="grid gap-3">
+            {renderPanel("host")}
+            {renderPanel("guest")}
+          </div>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 px-1">
+            <div>
+              <p className="text-xs uppercase tracking-[.18em] text-white/45">room</p>
+              <p className="font-bold tracking-[.2em] text-white">{roomCode}</p>
+            </div>
+            <p className="text-right text-sm text-white/80">
+              {photos.length >= MAX_PHOTOS
+                ? "Semua foto sudah lengkap 🎉"
+                : !partnerConnected
+                  ? "Menunggu pasangan bergabung..."
+                  : isMyTurn
+                    ? `Giliranmu · foto ${photos.length + 1} dari ${MAX_PHOTOS}`
+                    : `Menunggu ${partnerName} · foto ${photos.length + 1} dari ${MAX_PHOTOS}`}
+            </p>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button
+              onClick={startCapture}
+              disabled={!canCapture}
+              className="flex-1 rounded-full bg-[#f2a2ae] px-7 py-3.5 font-bold text-[#51384c] shadow-lg shadow-[#f2a2ae]/30 transition enabled:hover:bg-[#ee93a1] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {countdown !== null ? `Bersiap... ${countdown}` : "Ambil foto"}
+            </button>
+            <button
+              onClick={retake}
+              disabled={!canRetake}
+              className="rounded-full border border-white/25 px-6 py-3.5 font-bold text-white transition enabled:hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              Jepret ulang
+            </button>
+          </div>
+          {(notice || error) && (
+            <p className="mt-3 rounded-xl bg-white/10 px-4 py-2 text-sm text-white/85">{error || notice}</p>
+          )}
+        </section>
+
+        <aside className="rounded-[2rem] border border-[#e9dfdd] bg-white p-4 shadow-sm sm:p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold">Preview strip</h2>
+            <span className="rounded-full bg-[#f3e7ee] px-3 py-1 text-xs font-semibold text-[#765581]">
+              {photos.length}/{MAX_PHOTOS} foto
+            </span>
+          </div>
+          <div className="mt-3 overflow-hidden rounded-2xl border border-[#eddfe0] bg-[#fffaf8] p-2">
+            <canvas
+              ref={stripRef}
+              onClick={placeSticker}
+              className={`w-full ${chosenSticker ? "cursor-crosshair" : ""}`}
+              style={{ aspectRatio: "1080 / 1920" }}
+            />
+          </div>
+          {chosenSticker && (
+            <p className="mt-2 text-center text-xs text-[#9a8a99]">Ketuk preview untuk menempelkan stiker {chosenSticker}</p>
+          )}
+
+          <div className="mt-4 space-y-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[.16em] text-[#a294a2]">Filter kamera</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {filters.map((item) => (
+                  <button
+                    key={item.key}
+                    onClick={() => setFilter(item.key)}
+                    className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${filter === item.key ? "bg-[#765581] text-white" : "bg-[#f5ebef] text-[#765581]"}`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[.16em] text-[#a294a2]">Tulisan di strip</p>
+              <input
+                value={message}
+                onChange={(event) => setMessage(event.target.value)}
+                maxLength={40}
+                placeholder="tulis sesuatu manis..."
+                className="mt-2 w-full rounded-xl border border-[#eadcda] bg-[#fffaf8] px-3 py-2 text-sm outline-none"
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold uppercase tracking-[.16em] text-[#a294a2]">Stiker</p>
+                {stickerItems.length > 0 && (
+                  <button onClick={() => setStickerItems([])} className="text-xs font-semibold text-[#b0495f]">
+                    Hapus semua
+                  </button>
+                )}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {stickers.map((sticker) => (
+                  <button
+                    key={sticker}
+                    onClick={() => setChosenSticker((current) => (current === sticker ? null : sticker))}
+                    className={`grid size-9 place-items-center rounded-full text-lg transition ${chosenSticker === sticker ? "bg-[#765581] text-white" : "bg-[#f5ebef] text-[#765581]"}`}
+                  >
+                    {sticker}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              onClick={download}
+              disabled={photos.length === 0}
+              className="w-full rounded-2xl bg-[#765581] px-5 py-3.5 font-bold text-white transition enabled:hover:bg-[#63466e] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Unduh strip foto
+            </button>
+          </div>
+        </aside>
+      </div>
+    </main>
+  );
 }
